@@ -1,28 +1,32 @@
 # History Quest
 
-A clean HTML5 Canvas and vanilla JavaScript (ES Modules) starter project with organized source files, a high-DPI responsive canvas, a fixed-timestep game loop, and automated core tests.
+An atmospheric HTML5 Canvas and vanilla JavaScript (ES Modules) historical adventure project with an original illustrated title screen, procedural Web Audio ambience, responsive high-DPI canvas, fixed-timestep game loop, and automated core tests.
 
 ## Project Structure
 
 ```text
 History-Quest/
-├── index.html                 # Entry point with responsive <canvas> and minimal HUD
+├── index.html                 # Entry point with canvas, title menu, instructions modal, and HUD
 ├── package.json               # Scripts (start, test, check) with zero runtime dependencies
 ├── css/
-│   └── styles.css             # Full-viewport responsive layout and archival theme
+│   └── styles.css             # Full-viewport responsive layout, folio styling, and transitions
 ├── scripts/
 │   └── serve.mjs              # Lightweight zero-dependency local static server
 ├── src/
-│   ├── main.js                # Application bootstrap wiring engine, canvas, input, and scene
+│   ├── main.js                # Bootstrap wiring engine, canvas, audio, menu, and scenes
 │   ├── config.js              # Centralized dimensions, loop timings, and color palette
 │   ├── core/
+│   │   ├── audio.js           # Procedural Web Audio API sound effects & ambient drone
 │   │   ├── canvas.js          # DPR-aware responsive canvas sizing & coordinate conversion
 │   │   ├── engine.js          # Fixed-timestep loop with pause/resume and delta clamping
-│   │   └── input.js           # Keyboard (WASD/Arrows/Space/P) and pointer/touch tracking
+│   │   └── input.js           # Keyboard and pointer/touch input tracking
 │   ├── scenes/
-│   │   └── welcomeScene.js    # Interactive starter scene (grid, compass, motes, marker)
+│   │   ├── titleScene.js      # Animated historical twilight backdrop & rotating astrolabe
+│   │   └── welcomeScene.js    # Interactive playable explorer canvas scene
+│   ├── ui/
+│   │   └── menuController.js  # Title screen overlay, instructions modal, and sound toggle
 │   └── utils/
-│       └── math.js            # Shared math helpers (clamp, lerp, distance, wrap)
+│       └── math.js            # Shared math helpers and deterministic PRNG
 └── tests/
     └── core.test.mjs          # Unit tests using Node's built-in test runner
 ```
@@ -39,8 +43,11 @@ Then open [http://127.0.0.1:4173](http://127.0.0.1:4173) in your browser.
 
 ## Controls
 
-- **Move marker:** `WASD`, Arrow keys, or click/drag on the canvas
-- **Pause / Resume:** `P`, `Space`, or the on-screen button
+- **Start expedition:** Click **Play** or press `Enter` on the title screen
+- **Instructions:** Click **Instructions** (`Esc` to close)
+- **Sound:** Click the top-right sound button or press `M`
+- **Move explorer (in-game):** `WASD`, Arrow keys, or click/tap on the canvas
+- **Pause / Resume (in-game):** `P`, `Space`, or the on-screen button
 
 ## Scripts
 

@@ -8,12 +8,12 @@
     />
     <meta
       name="description"
-      content="History Quest — an HTML5 Canvas and JavaScript game project."
+      content="History Quest — an atmospheric HTML5 Canvas historical adventure game."
     />
     <title>History Quest</title>
     <link rel="stylesheet" href="./css/styles.css" />
   </head>
-  <body>
+  <body data-screen="title">
     <main class="game-shell">
       <canvas
         id="game-canvas"
@@ -21,15 +21,223 @@
         tabindex="0"
       ></canvas>
 
-      <div class="hud" aria-live="polite">
+      <!-- Persistent Sound Toggle -->
+      <div class="top-controls">
         <button
-          id="pause-toggle"
-          class="hud-button"
+          id="sound-toggle"
+          class="icon-pill"
           type="button"
           aria-pressed="false"
+          aria-label="Toggle sound"
         >
-          Pause
+          <svg
+            class="icon-sound icon-sound-on"
+            viewBox="0 0 24 24"
+            width="18"
+            height="18"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M11 5L6 9H3v6h3l5 4V5z" />
+            <path d="M15.5 8.5a5 5 0 010 7" />
+            <path d="M18.6 5.6a9 9 0 010 12.8" />
+          </svg>
+          <svg
+            class="icon-sound icon-sound-off"
+            viewBox="0 0 24 24"
+            width="18"
+            height="18"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M11 5L6 9H3v6h3l5 4V5z" />
+            <path d="M22 9l-6 6" />
+            <path d="M16 9l6 6" />
+          </svg>
+          <span class="sound-label">Sound On</span>
         </button>
+      </div>
+
+      <!-- Main Menu / Title Screen Overlay -->
+      <section
+        id="title-overlay"
+        class="title-overlay"
+        aria-label="Main Menu"
+      >
+        <div class="title-content">
+          <svg
+            class="crest"
+            viewBox="0 0 120 120"
+            width="86"
+            height="86"
+            fill="none"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient id="crest-gold" x1="0" y1="0" x2="120" y2="120" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#f9e3a8" />
+                <stop offset="50%" stop-color="#d9ae5a" />
+                <stop offset="100%" stop-color="#9e6d2c" />
+              </linearGradient>
+            </defs>
+            <circle cx="60" cy="60" r="50" stroke="url(#crest-gold)" stroke-width="1.5" stroke-opacity="0.7" />
+            <circle cx="60" cy="60" r="42" stroke="url(#crest-gold)" stroke-width="1" stroke-dasharray="4 6" stroke-opacity="0.6" />
+            <circle cx="60" cy="60" r="24" stroke="url(#crest-gold)" stroke-width="1.2" stroke-opacity="0.55" />
+            <path d="M60 6L68 52L60 60L52 52L60 6Z" fill="url(#crest-gold)" />
+            <path d="M60 114L68 68L60 60L52 68L60 114Z" fill="#d9ae5a" fill-opacity="0.38" stroke="url(#crest-gold)" stroke-width="1" />
+            <path d="M6 60L52 52L60 60L52 68L6 60Z" fill="#d9ae5a" fill-opacity="0.35" stroke="url(#crest-gold)" stroke-width="1" />
+            <path d="M114 60L68 52L60 60L68 68L114 60Z" fill="url(#crest-gold)" fill-opacity="0.78" />
+            <circle cx="60" cy="60" r="6" fill="#0d1524" stroke="#f9e3a8" stroke-width="2" />
+            <circle cx="60" cy="60" r="2" fill="#f9e3a8" />
+          </svg>
+
+          <p class="eyebrow">Expedition Folio · Vol. I</p>
+          <h1 class="title-heading">HISTORY QUEST</h1>
+
+          <div class="ornament-divider" aria-hidden="true">
+            <span class="divider-line"></span>
+            <span class="divider-diamond"></span>
+            <span class="divider-line"></span>
+          </div>
+
+          <p class="title-tagline">Chart the Ages · Uncover the Lost</p>
+
+          <nav class="menu-actions" aria-label="Title screen actions">
+            <button id="play-button" class="btn btn-primary" type="button">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                <path d="M7 4.5v15l12-7.5-12-7.5z" />
+              </svg>
+              <span>Play</span>
+            </button>
+
+            <button
+              id="instructions-button"
+              class="btn btn-secondary"
+              type="button"
+              aria-haspopup="dialog"
+              aria-controls="instructions-modal"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                width="18"
+                height="18"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 19.5A2.5 2.5 0 016.5 17H20" />
+                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z" />
+                <path d="M9 7h7" />
+                <path d="M9 11h5" />
+              </svg>
+              <span>Instructions</span>
+            </button>
+          </nav>
+
+          <p class="menu-footnote">Press Enter to begin · M to toggle sound</p>
+        </div>
+      </section>
+
+      <!-- Instructions Modal -->
+      <div
+        id="instructions-modal"
+        class="modal-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="instructions-title"
+        hidden
+      >
+        <div class="modal-card">
+          <div class="modal-header">
+            <div>
+              <p class="modal-kicker">Field Guide</p>
+              <h2 id="instructions-title" class="modal-title">Instructions</h2>
+            </div>
+            <button
+              id="instructions-close"
+              class="modal-close"
+              type="button"
+              aria-label="Close instructions"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                width="20"
+                height="20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                aria-hidden="true"
+              >
+                <path d="M18 6L6 18" />
+                <path d="M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+
+          <p class="modal-intro">
+            Step into the boots of a cartographer exploring ancient horizons.
+            Navigate the expedition map, chart forgotten landmarks, and prepare
+            for historical quests across the ages.
+          </p>
+
+          <ul class="controls-list">
+            <li>
+              <span class="key-group"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>
+              <span class="control-desc">Move explorer across the canvas</span>
+            </li>
+            <li>
+              <span class="key-group"><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd></span>
+              <span class="control-desc">Alternate directional movement</span>
+            </li>
+            <li>
+              <span class="key-group"><kbd>Click / Tap</kbd></span>
+              <span class="control-desc">Set a waypoint marker to guide movement</span>
+            </li>
+            <li>
+              <span class="key-group"><kbd>P</kbd> / <kbd>Space</kbd></span>
+              <span class="control-desc">Pause or resume the expedition</span>
+            </li>
+            <li>
+              <span class="key-group"><kbd>M</kbd></span>
+              <span class="control-desc">Toggle ambient &amp; menu audio</span>
+            </li>
+          </ul>
+
+          <div class="modal-footer">
+            <button id="instructions-done" class="btn btn-primary btn-compact" type="button">
+              Back to Menu
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- In-Game HUD (hidden while on title screen) -->
+      <div id="game-hud" class="hud" aria-live="polite" hidden>
+        <div class="hud-group">
+          <button id="menu-button" class="hud-button" type="button">
+            Menu
+          </button>
+          <button
+            id="pause-toggle"
+            class="hud-button"
+            type="button"
+            aria-pressed="false"
+          >
+            Pause
+          </button>
+        </div>
         <span class="hud-hint">WASD / Arrows / Click to move · P or Space to pause</span>
       </div>
 

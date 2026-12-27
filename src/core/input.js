@@ -35,7 +35,7 @@ export class InputManager {
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
     this.target.addEventListener('pointerdown', this.handlePointerDown);
-    this.target.addEventListener('pointermove', this.handlePointerMove);
+    window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
     window.addEventListener('pointercancel', this.handlePointerUp);
   }
@@ -122,7 +122,7 @@ export class InputManager {
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
     this.target.removeEventListener('pointerdown', this.handlePointerDown);
-    this.target.removeEventListener('pointermove', this.handlePointerMove);
+    window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
     window.removeEventListener('pointercancel', this.handlePointerUp);
   }
