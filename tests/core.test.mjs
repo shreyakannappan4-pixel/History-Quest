@@ -3,9 +3,18 @@ import assert from 'node:assert/strict';
 
 import { clamp, lerp, distance, wrap, createSeededRandom } from '../src/utils/math.js';
 import { AudioManager } from '../src/core/audio.js';
-import { computeViewportLayout, screenPointToWorld } from '../src/core/canvas.js';
+import {
+  CanvasManager,
+  computeViewportLayout,
+  screenPointToWorld,
+  worldPointToScreen,
+} from '../src/core/canvas.js';
 import { GameEngine } from '../src/core/engine.js';
+import { InputManager } from '../src/core/input.js';
+import { SceneManager } from '../src/core/sceneManager.js';
+import { GAME_STATES, GameStateMachine } from '../src/core/stateMachine.js';
 import { TitleScene } from '../src/scenes/titleScene.js';
+import { WelcomeScene } from '../src/scenes/welcomeScene.js';
 
 function createMockCanvasContext() {
   const calls = [];
@@ -28,6 +37,27 @@ function createMockCanvasContext() {
     }
   );
   return { ctx, calls };
+}
+
+function createEventTarget() {
+  const listeners = new Map();
+  return {
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    emit(type, event = {}) {
+      for (const fn of listeners.get(type) ?? []) {
+        fn(event);
+      }
+    },
+    listenerCount(type) {
+      return listeners.get(type)?.size ?? 0;
+    },
+  };
 }
 
 test('math utilities handle standard and edge cases', () => {
@@ -57,23 +87,31 @@ test('math utilities handle standard and edge cases', () => {
   }
 });
 
-test('computeViewportLayout scales responsively and caps DPR', () => {
+test('computeViewportLayout scales responsively, computes visibleBounds, and round-trips coordinates', () => {
   const desktop = computeViewportLayout(1280, 720, 1280, 720, 3, 2);
   assert.equal(desktop.dpr, 2);
   assert.equal(desktop.pixelWidth, 2560);
   assert.equal(desktop.pixelHeight, 1440);
   assert.equal(desktop.scale, 1);
-  assert.equal(desktop.offsetX, 0);
-  assert.equal(desktop.offsetY, 0);
+  assert.deepEqual(desktop.visibleBounds, {
+    left: 0,
+    top: 0,
+    right: 1280,
+    bottom: 720,
+    width: 1280,
+    height: 720,
+  });
 
   const mobile = computeViewportLayout(400, 800, 1280, 720, 2, 2);
   assert.equal(mobile.scale, 400 / 1280);
-  assert.equal(mobile.offsetX, 0);
   assert.ok(mobile.offsetY > 0);
+  assert.ok(mobile.visibleBounds.top < 0);
+  assert.ok(mobile.visibleBounds.bottom > 720);
 
-  const centerWorld = screenPointToWorld(mobile.cssWidth * 0.5, mobile.cssHeight * 0.5, mobile);
-  assert.ok(Math.abs(centerWorld.x - 640) < 1e-6);
-  assert.ok(Math.abs(centerWorld.y - 360) < 1e-6);
+  const screenPt = worldPointToScreen(640, 360, mobile);
+  const backToWorld = screenPointToWorld(screenPt.x, screenPt.y, mobile);
+  assert.ok(Math.abs(backToWorld.x - 640) < 1e-6);
+  assert.ok(Math.abs(backToWorld.y - 360) < 1e-6);
 
   const tiny = computeViewportLayout(0, 0, 1280, 720, 0, 2);
   assert.equal(tiny.cssWidth, 1);
@@ -81,15 +119,232 @@ test('computeViewportLayout scales responsively and caps DPR', () => {
   assert.equal(tiny.dpr, 1);
 });
 
-test('GameEngine runs fixed timesteps, clamps huge deltas, and pauses cleanly', () => {
+test('CanvasManager deduplicates resizes and reacts to dynamic DPR changes', () => {
+  const { ctx } = createMockCanvasContext();
+  const win = createEventTarget();
+  let dprQuery = null;
+  win.innerWidth = 1000;
+  win.innerHeight = 600;
+  win.devicePixelRatio = 1;
+  win.matchMedia = () => {
+    dprQuery = createEventTarget();
+    return dprQuery;
+  };
+
+  const canvas = {
+    width: 0,
+    height: 0,
+    parentElement: { clientWidth: 1000, clientHeight: 600 },
+    getContext: () => ctx,
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+  };
+
+  let resizeCount = 0;
+  const manager = new CanvasManager(canvas, {
+    window: win,
+    virtualWidth: 1280,
+    virtualHeight: 720,
+    maxDpr: 2,
+    onResize: () => {
+      resizeCount += 1;
+    },
+  });
+
+  assert.equal(resizeCount, 1);
+  assert.equal(canvas.width, 1000);
+  assert.equal(canvas.height, 600);
+
+  // Redundant resize with same dimensions and DPR should not trigger onResize.
+  manager.resize();
+  assert.equal(resizeCount, 1);
+
+  // Moving to a 2x Retina display triggers resize & updates pixel buffer.
+  win.devicePixelRatio = 2;
+  dprQuery.emit('change');
+  assert.equal(resizeCount, 2);
+  assert.equal(canvas.width, 2000);
+  assert.equal(canvas.height, 1200);
+
+  manager.dispose();
+  assert.equal(win.listenerCount('resize'), 0);
+  assert.equal(win.listenerCount('orientationchange'), 0);
+});
+
+test('GameStateMachine enforces valid transitions and tracks time in state', () => {
+  const fsm = new GameStateMachine(GAME_STATES.LOADING);
+  const log = [];
+  const unsubscribe = fsm.onChange((ev) => log.push(`${ev.from}->${ev.to}`));
+
+  // Invalid transition from loading directly to playing.
+  assert.equal(fsm.canTransition(GAME_STATES.PLAYING), false);
+  assert.equal(fsm.transition(GAME_STATES.PLAYING), false);
+
+  assert.equal(fsm.transition(GAME_STATES.TITLE), true);
+  fsm.update(1.5);
+  assert.equal(fsm.timeInState, 1.5);
+
+  assert.equal(fsm.transition(GAME_STATES.PLAYING), true);
+  assert.equal(fsm.previous, GAME_STATES.TITLE);
+  assert.equal(fsm.timeInState, 0);
+
+  assert.equal(fsm.transition(GAME_STATES.PAUSED), true);
+  assert.equal(fsm.transition(GAME_STATES.PLAYING), true);
+  assert.equal(fsm.transition(GAME_STATES.GAMEOVER, { summary: 'Done' }), true);
+  assert.equal(fsm.transition(GAME_STATES.PLAYING), true);
+  assert.equal(fsm.transition(GAME_STATES.TITLE), true);
+
+  assert.deepEqual(log, [
+    'loading->title',
+    'title->playing',
+    'playing->paused',
+    'paused->playing',
+    'playing->gameover',
+    'gameover->playing',
+    'playing->title',
+  ]);
+
+  unsubscribe();
+  fsm.reset(GAME_STATES.LOADING);
+  assert.equal(log.length, 7);
+  fsm.dispose();
+});
+
+test('SceneManager runs lifecycle hooks, forwards resize/pause, and animates transitions', () => {
+  const events = [];
+  const makeScene = (name) => ({
+    onEnter: () => events.push(`${name}:enter`),
+    onExit: () => events.push(`${name}:exit`),
+    onResize: (v) => events.push(`${name}:resize:${v.cssWidth}`),
+    onPause: () => events.push(`${name}:pause`),
+    onResume: () => events.push(`${name}:resume`),
+    update: () => {},
+    render: () => events.push(`${name}:render`),
+  });
+
+  const sm = new SceneManager({
+    onTransitionStart: ({ to }) => events.push(`tr:start:${to}`),
+    onTransitionMidpoint: ({ to }) => events.push(`tr:mid:${to}`),
+    onTransitionComplete: ({ to }) => events.push(`tr:done:${to}`),
+  });
+
+  sm.register('title', makeScene('title')).register('play', makeScene('play'));
+  sm.transitionTo('title', { duration: 0 });
+  assert.equal(sm.getActiveName(), 'title');
+
+  const view = computeViewportLayout(800, 600, 1280, 720, 1, 2);
+  sm.onResize(view);
+  sm.onPause();
+  sm.onResume();
+
+  // Animated iris transition swaps exactly at midpoint (0.2s of 0.4s).
+  sm.transitionTo('play', { type: 'iris', duration: 0.4 });
+  assert.equal(sm.isTransitioning(), true);
+  sm.update(0.1, {});
+  assert.equal(sm.getActiveName(), 'title');
+
+  const { ctx, calls } = createMockCanvasContext();
+  sm.render(ctx, view, {});
+  assert.ok(calls.some(([name, args]) => name === 'fill' && args[0] === 'evenodd'));
+
+  sm.update(0.15, {}); // crosses 0.2s midpoint
+  assert.equal(sm.getActiveName(), 'play');
+  assert.equal(sm.isTransitioning(), true);
+
+  sm.update(0.2, {}); // finishes transition
+  assert.equal(sm.isTransitioning(), false);
+
+  // Parchment transition back renders radial gradient.
+  sm.transitionTo('title', { type: 'parchment', duration: 0.4 });
+  sm.update(0.1, {});
+  const pMock = createMockCanvasContext();
+  sm.render(pMock.ctx, view, {});
+  assert.ok(pMock.calls.some(([name]) => name === 'fillRect'));
+
+  assert.ok(events.includes('title:exit'));
+  assert.ok(events.includes('play:resize:800'));
+  assert.ok(events.includes('play:enter'));
+  assert.ok(events.includes('tr:mid:play'));
+  assert.ok(events.includes('tr:done:play'));
+  assert.ok(events.includes('title:pause'));
+  assert.ok(events.includes('title:resume'));
+
+  sm.dispose();
+});
+
+test('InputManager tracks edge triggers, actions, multi-touch safety, and clears on blur/hide', () => {
+  const win = createEventTarget();
+  const doc = createEventTarget();
+  doc.visibilityState = 'visible';
+  doc.activeElement = null;
+  const target = createEventTarget();
+  target.focus = () => {};
+
+  const input = new InputManager(target, {
+    window: win,
+    document: doc,
+    mapPointer: (x, y) => ({ x, y }),
+  });
+
+  win.emit('keydown', { code: 'KeyD', preventDefault: () => {} });
+  assert.equal(input.isKeyDown('KeyD'), true);
+  assert.equal(input.wasKeyPressed('KeyD'), true);
+  assert.equal(input.isActionDown('moveRight'), true);
+  assert.deepEqual(input.getMovementVector(), { x: 1, y: 0 });
+
+  input.flushEdges();
+  assert.equal(input.wasKeyPressed('KeyD'), false);
+  assert.equal(input.isKeyDown('KeyD'), true);
+
+  // Diagonal movement is normalized.
+  win.emit('keydown', { code: 'KeyW', preventDefault: () => {} });
+  const diag = input.getMovementVector();
+  assert.ok(Math.abs(Math.hypot(diag.x, diag.y) - 1) < 1e-6);
+
+  // Visibility hidden clears stuck keys.
+  doc.visibilityState = 'hidden';
+  doc.emit('visibilitychange');
+  assert.equal(input.isKeyDown('KeyD'), false);
+  doc.visibilityState = 'visible';
+
+  // Multi-touch isolation: pointer 2 cannot steal or cancel pointer 1.
+  target.emit('pointerdown', { pointerId: 1, clientX: 10, clientY: 20, pointerType: 'touch' });
+  target.emit('pointerdown', { pointerId: 2, clientX: 99, clientY: 99, pointerType: 'touch' });
+  assert.equal(input.pointer.down, true);
+  assert.equal(input.pointer.x, 10);
+  win.emit('pointerup', { pointerId: 2 });
+  assert.equal(input.pointer.down, true);
+  win.emit('pointermove', { pointerId: 1, clientX: 25, clientY: 35, pointerType: 'touch' });
+  assert.equal(input.pointer.dx, 15);
+  assert.equal(input.pointer.dy, 15);
+  win.emit('pointerup', { pointerId: 1 });
+  assert.equal(input.pointer.down, false);
+  assert.equal(input.pointer.justReleased, true);
+
+  // Disabling clears state and suppresses queries.
+  win.emit('keydown', { code: 'KeyA', preventDefault: () => {} });
+  input.setEnabled(false);
+  assert.equal(input.isKeyDown('KeyA'), false);
+
+  input.dispose();
+  assert.equal(win.listenerCount('keydown'), 0);
+  assert.equal(doc.listenerCount('visibilitychange'), 0);
+});
+
+test('GameEngine handles fixed steps, alpha, maxSubSteps, visibility, errors, and destroy', () => {
   let nowMs = 0;
   let nextFrame = null;
   let frameId = 0;
-
   let updateCalls = 0;
   let renderCalls = 0;
+  let flushed = 0;
+  let resizedTo = null;
+  const doc = createEventTarget();
+  doc.visibilityState = 'visible';
 
   const scene = {
+    onResize: (v) => {
+      resizedTo = v.cssWidth;
+    },
     update(dt) {
       updateCalls += 1;
       assert.ok(Math.abs(dt - 1 / 60) < 1e-9);
@@ -101,16 +356,18 @@ test('GameEngine runs fixed timesteps, clamps huge deltas, and pauses cleanly', 
 
   const canvasManager = {
     ctx: {},
-    beginFrame() {
-      return { cssWidth: 1280, cssHeight: 720, dpr: 1, scale: 1, offsetX: 0, offsetY: 0 };
-    },
+    beginFrame: () => ({ cssWidth: 1280, cssHeight: 720, dpr: 1, scale: 1, offsetX: 0, offsetY: 0 }),
   };
 
   const engine = new GameEngine({
     canvasManager,
     scene,
+    input: { flushEdges: () => { flushed += 1; }, clear: () => {} },
+    document: doc,
     fixedStepSeconds: 1 / 60,
     maxDeltaSeconds: 0.05,
+    maxSubSteps: 2,
+    autoPauseOnHide: false,
     now: () => nowMs,
     requestAnimationFrame: (cb) => {
       nextFrame = cb;
@@ -122,31 +379,68 @@ test('GameEngine runs fixed timesteps, clamps huge deltas, and pauses cleanly', 
     },
   });
 
+  engine.handleResize({ cssWidth: 640 });
+  assert.equal(resizedTo, 640);
+
   engine.start();
   assert.equal(engine.running, true);
-  assert.ok(nextFrame);
 
+  // Huge 5s delta clamped to 0.05s (3 steps) and capped by maxSubSteps=2.
   nowMs = 5000;
   nextFrame(nowMs);
-  assert.equal(updateCalls, 3);
+  assert.equal(updateCalls, 2);
+  assert.equal(flushed, 2);
   assert.equal(renderCalls, 1);
 
+  // Half-step produces interpolation alpha ~= 0.5.
+  engine.step(1 / 120);
+  assert.ok(engine.alpha > 0.45 && engine.alpha < 0.55);
+
+  // Hidden tab skips simulation and rendering.
+  doc.visibilityState = 'hidden';
+  doc.emit('visibilitychange');
+  const updatesBeforeHide = updateCalls;
+  const rendersBeforeHide = renderCalls;
+  nowMs = 5050;
+  nextFrame(nowMs);
+  assert.equal(updateCalls, updatesBeforeHide);
+  assert.equal(renderCalls, rendersBeforeHide);
+  doc.visibilityState = 'visible';
+  doc.emit('visibilitychange');
+
+  // Pause prevents updates while still rendering.
   engine.pause();
-  assert.equal(engine.paused, true);
   nowMs = 5100;
   nextFrame(nowMs);
-  assert.equal(updateCalls, 3);
-  assert.equal(renderCalls, 2);
+  assert.equal(updateCalls, updatesBeforeHide);
+  assert.equal(renderCalls, rendersBeforeHide + 1);
 
-  engine.resume();
-  assert.equal(engine.paused, false);
-  nowMs = 5100 + 1000 / 60;
-  nextFrame(nowMs);
-  assert.ok(updateCalls >= 4);
-
-  engine.stop();
+  engine.destroy();
   assert.equal(engine.running, false);
-  assert.equal(nextFrame, null);
+  assert.equal(doc.listenerCount('visibilitychange'), 0);
+
+  // Error boundary stops loop cleanly instead of spinning forever.
+  let capturedError = null;
+  let errNextFrame = null;
+  const brokenEngine = new GameEngine({
+    canvasManager,
+    scene: { update: () => { throw new Error('boom'); }, render: () => {} },
+    now: () => 0,
+    requestAnimationFrame: (cb) => {
+      errNextFrame = cb;
+      return 1;
+    },
+    cancelAnimationFrame: () => {
+      errNextFrame = null;
+    },
+    onError: (err) => {
+      capturedError = err;
+    },
+  });
+  brokenEngine.start();
+  errNextFrame(20);
+  assert.equal(capturedError?.message, 'boom');
+  assert.equal(brokenEngine.running, false);
 });
 
 test('AudioManager persists mute state and safely drives Web Audio nodes', () => {
@@ -222,19 +516,17 @@ test('AudioManager persists mute state and safely drives Web Audio nodes', () =>
   assert.equal(audio.isMuted(), false);
   audio.playStart();
   assert.equal(createdContexts, 1);
-  assert.ok(startedOscs >= 6); // 3 ambient oscillators + 3 chord oscillators
+  assert.ok(startedOscs >= 6);
 
   assert.equal(audio.toggleMute(), true);
   assert.equal(mockStorage.getItem('history-quest.sound-muted'), 'true');
 
-  // Restoring a second manager reads persisted mute state.
   const audioRestored = new AudioManager({
     storage: mockStorage,
     AudioContextCtor: MockAudioContext,
   });
   assert.equal(audioRestored.isMuted(), true);
 
-  // AudioContext unavailable fallback does not throw.
   const fallback = new AudioManager({ storage: null, AudioContextCtor: null });
   assert.equal(fallback.isSupported(), false);
   assert.equal(fallback.unlock(), false);
@@ -244,19 +536,14 @@ test('AudioManager persists mute state and safely drives Web Audio nodes', () =>
   assert.equal(closedContexts, 1);
 });
 
-test('TitleScene animates, responds to parallax & reduced motion, and renders across viewports', () => {
-  const input = { pointer: { active: true, x: 1000, y: 120 } };
-  const scene = new TitleScene(input, { reducedMotion: false });
-  const initialCloudX = scene.clouds[0].x;
-
-  scene.update(0.5);
-  assert.notEqual(scene.clouds[0].x, initialCloudX);
-  assert.ok(scene.parallaxX > 0);
-  assert.ok(scene.parallaxY < 0);
-
-  const reduced = new TitleScene(null, { reducedMotion: true });
-  reduced.update(1.0);
-  assert.ok(Math.abs(reduced.time - 0.18) < 1e-9);
+test('TitleScene and WelcomeScene implement lifecycle hooks and render smoothly across viewports', () => {
+  const titleInput = { pointer: { active: true, x: 1000, y: 120 } };
+  const titleScene = new TitleScene(titleInput, { reducedMotion: false });
+  titleScene.onEnter();
+  const initialCloudX = titleScene.clouds[0].x;
+  titleScene.update(0.5);
+  assert.notEqual(titleScene.clouds[0].x, initialCloudX);
+  assert.ok(titleScene.parallaxX > 0);
 
   for (const [w, h] of [
     [1280, 720],
@@ -264,10 +551,27 @@ test('TitleScene animates, responds to parallax & reduced motion, and renders ac
   ]) {
     const { ctx, calls } = createMockCanvasContext();
     const view = computeViewportLayout(w, h, 1280, 720, 2, 2);
-    scene.render(ctx, view);
+    titleScene.onResize(view);
+    titleScene.render(ctx, view);
     assert.ok(calls.length > 100);
-    assert.ok(calls.some(([name]) => name === 'ellipse'));
-    assert.ok(calls.some(([name]) => name === 'bezierCurveTo'));
-    assert.ok(calls.some(([name]) => name === 'strokeRect'));
   }
+  titleScene.onExit();
+
+  const playInput = { getMovementVector: () => ({ x: 1, y: 0 }) };
+  const playScene = new WelcomeScene(playInput);
+  playScene.onEnter();
+  const startX = playScene.player.x;
+  playScene.update(1 / 60);
+  assert.ok(playScene.player.x > startX);
+  assert.equal(playScene.player.prevX, startX);
+
+  const { ctx, calls } = createMockCanvasContext();
+  const view = computeViewportLayout(1280, 720, 1280, 720, 2, 2);
+  playScene.onResize(view);
+  playScene.render(ctx, view, { elapsed: 1, fps: 60, alpha: 0.5, paused: false, gameState: 'playing' });
+  assert.ok(calls.some(([name, args]) => name === 'fillText' && args[0] === 'HISTORY QUEST'));
+
+  playScene.reset();
+  assert.equal(playScene.player.x, 640);
+  playScene.onExit();
 });

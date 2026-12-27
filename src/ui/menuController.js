@@ -1,6 +1,6 @@
 /**
- * Manages the title screen overlay, Instructions modal, sound toggle UI,
- * and transitions between the main menu and active gameplay HUD.
+ * Manages the title screen overlay, Instructions modal, Game Over summary modal,
+ * persistent sound toggle UI, and synchronization with the GameStateMachine.
  */
 export class MenuController {
   constructor(options = {}) {
@@ -10,6 +10,7 @@ export class MenuController {
     this.onStartGame = options.onStartGame ?? (() => {});
     this.onReturnToMenu = options.onReturnToMenu ?? (() => {});
     this.onTogglePause = options.onTogglePause ?? (() => {});
+    this.onRetryGame = options.onRetryGame ?? (() => this.onStartGame());
 
     this.body = this.doc.body;
     this.titleOverlay = this.doc.getElementById('title-overlay');
@@ -19,6 +20,10 @@ export class MenuController {
     this.instructionsModal = this.doc.getElementById('instructions-modal');
     this.instructionsClose = this.doc.getElementById('instructions-close');
     this.instructionsDone = this.doc.getElementById('instructions-done');
+    this.gameOverModal = this.doc.getElementById('gameover-modal');
+    this.gameOverSummary = this.doc.getElementById('gameover-summary');
+    this.gameOverMenu = this.doc.getElementById('gameover-menu');
+    this.gameOverRetry = this.doc.getElementById('gameover-retry');
     this.soundToggle = this.doc.getElementById('sound-toggle');
     this.soundLabel = this.soundToggle?.querySelector('.sound-label') ?? null;
     this.menuButton = this.doc.getElementById('menu-button');
@@ -26,7 +31,7 @@ export class MenuController {
 
     this.screen = 'title';
     this.instructionsOpen = false;
-    this._transitionTimer = null;
+    this._transitioning = false;
 
     this._onPlay = this._handlePlay.bind(this);
     this._onOpenInstructions = () => this.openInstructions();
@@ -37,10 +42,15 @@ export class MenuController {
       }
     };
     this._onSoundToggle = () => this.toggleSound();
-    this._onMenuClick = () => this.showTitle();
+    this._onMenuClick = () => this.requestMenu();
     this._onPauseClick = () => {
       this.audio?.playClick();
       this.onTogglePause();
+    };
+    this._onRetryClick = () => {
+      this.audio?.unlock();
+      this.audio?.playStart();
+      this.onRetryGame();
     };
     this._onHover = () => {
       this.audio?.playHover();
@@ -49,7 +59,7 @@ export class MenuController {
 
     this._bindEvents();
     this.syncSoundUI(this.audio ? this.audio.isMuted() : false);
-    this._setScreenState('title');
+    this.syncGameState('title');
   }
 
   _bindEvents() {
@@ -61,6 +71,8 @@ export class MenuController {
     this.soundToggle?.addEventListener('click', this._onSoundToggle);
     this.menuButton?.addEventListener('click', this._onMenuClick);
     this.pauseButton?.addEventListener('click', this._onPauseClick);
+    this.gameOverMenu?.addEventListener('click', this._onMenuClick);
+    this.gameOverRetry?.addEventListener('click', this._onRetryClick);
 
     const hoverButtons = [
       this.playButton,
@@ -69,6 +81,8 @@ export class MenuController {
       this.soundToggle,
       this.menuButton,
       this.pauseButton,
+      this.gameOverMenu,
+      this.gameOverRetry,
     ];
     for (const button of hoverButtons) {
       button?.addEventListener('pointerenter', this._onHover);
@@ -77,57 +91,67 @@ export class MenuController {
     this.win.addEventListener?.('keydown', this._onKeyDown);
   }
 
-  _setScreenState(screen) {
-    this.screen = screen;
+  setTransitioning(transitioning) {
+    this._transitioning = Boolean(transitioning);
+    if (this._transitioning) {
+      this.titleOverlay?.classList.add('is-leaving');
+    } else {
+      this.titleOverlay?.classList.remove('is-leaving');
+    }
+  }
+
+  syncGameState(state, data = null) {
+    this.screen = state;
     if (this.body) {
-      this.body.dataset.screen = screen;
+      this.body.dataset.screen = state;
     }
 
-    if (screen === 'title') {
+    if (state === 'title' || state === 'loading') {
       this.titleOverlay?.removeAttribute('hidden');
       this.titleOverlay?.classList.remove('is-leaving');
       this.gameHud?.setAttribute('hidden', '');
-    } else {
+      this.gameOverModal?.setAttribute('hidden', '');
+      this.syncPauseUI(false);
+    } else if (state === 'playing' || state === 'paused') {
+      this.closeInstructions(false);
       this.titleOverlay?.setAttribute('hidden', '');
       this.titleOverlay?.classList.remove('is-leaving');
+      this.gameOverModal?.setAttribute('hidden', '');
       this.gameHud?.removeAttribute('hidden');
+      this.syncPauseUI(state === 'paused');
+    } else if (state === 'gameover') {
+      this.closeInstructions(false);
+      this.titleOverlay?.setAttribute('hidden', '');
+      this.gameHud?.setAttribute('hidden', '');
+      if (this.gameOverSummary && data?.summary) {
+        this.gameOverSummary.textContent = data.summary;
+      }
+      this.gameOverModal?.removeAttribute('hidden');
+      this.gameOverRetry?.focus({ preventScroll: true });
     }
   }
 
   _handlePlay() {
-    if (this.screen !== 'title') return;
+    if (this.screen !== 'title' || this._transitioning) return;
     this.audio?.unlock();
     this.audio?.playStart();
     this.closeInstructions(false);
+    this.onStartGame();
+  }
 
-    if (this.titleOverlay) {
-      this.titleOverlay.classList.add('is-leaving');
-    }
-
-    if (this._transitionTimer !== null) {
-      clearTimeout(this._transitionTimer);
-    }
-
-    this._transitionTimer = setTimeout(() => {
-      this._transitionTimer = null;
-      this._setScreenState('playing');
-      this.onStartGame();
-    }, 240);
+  requestMenu() {
+    if (this._transitioning) return;
+    this.audio?.playClick();
+    this.onReturnToMenu();
   }
 
   showTitle() {
-    if (this._transitionTimer !== null) {
-      clearTimeout(this._transitionTimer);
-      this._transitionTimer = null;
-    }
-    this.audio?.playClick();
-    this._setScreenState('title');
-    this.onReturnToMenu();
+    this.syncGameState('title');
     this.playButton?.focus({ preventScroll: true });
   }
 
   openInstructions() {
-    if (this.instructionsOpen) return;
+    if (this.instructionsOpen || this._transitioning) return;
     this.audio?.unlock();
     this.audio?.playClick();
     this.instructionsOpen = true;
@@ -188,6 +212,7 @@ export class MenuController {
     if (
       this.screen === 'title' &&
       !this.instructionsOpen &&
+      !this._transitioning &&
       event.code === 'Enter' &&
       this.doc.activeElement?.tagName !== 'BUTTON'
     ) {
@@ -197,10 +222,6 @@ export class MenuController {
   }
 
   dispose() {
-    if (this._transitionTimer !== null) {
-      clearTimeout(this._transitionTimer);
-      this._transitionTimer = null;
-    }
     this.playButton?.removeEventListener('click', this._onPlay);
     this.instructionsButton?.removeEventListener('click', this._onOpenInstructions);
     this.instructionsClose?.removeEventListener('click', this._onCloseInstructions);
@@ -209,6 +230,8 @@ export class MenuController {
     this.soundToggle?.removeEventListener('click', this._onSoundToggle);
     this.menuButton?.removeEventListener('click', this._onMenuClick);
     this.pauseButton?.removeEventListener('click', this._onPauseClick);
+    this.gameOverMenu?.removeEventListener('click', this._onMenuClick);
+    this.gameOverRetry?.removeEventListener('click', this._onRetryClick);
 
     const hoverButtons = [
       this.playButton,
@@ -217,6 +240,8 @@ export class MenuController {
       this.soundToggle,
       this.menuButton,
       this.pauseButton,
+      this.gameOverMenu,
+      this.gameOverRetry,
     ];
     for (const button of hoverButtons) {
       button?.removeEventListener('pointerenter', this._onHover);

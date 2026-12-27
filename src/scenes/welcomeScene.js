@@ -32,6 +32,8 @@ export class WelcomeScene {
     this.player = {
       x: this.worldWidth * 0.5,
       y: this.worldHeight * 0.66,
+      prevX: this.worldWidth * 0.5,
+      prevY: this.worldHeight * 0.66,
       radius: 14,
       target: null,
     };
@@ -39,6 +41,30 @@ export class WelcomeScene {
     this.trail = [];
     this.motes = createMotes(CONFIG.moteCount, this.worldWidth, this.worldHeight);
     this.compassAngle = 0;
+    this.viewport = null;
+  }
+
+  onEnter() {
+    this.reset();
+  }
+
+  onExit() {
+    this.player.target = null;
+  }
+
+  onResize(view) {
+    this.viewport = view;
+  }
+
+  reset() {
+    const startX = this.worldWidth * 0.5;
+    const startY = this.worldHeight * 0.66;
+    this.player.x = startX;
+    this.player.y = startY;
+    this.player.prevX = startX;
+    this.player.prevY = startY;
+    this.player.target = null;
+    this.trail.length = 0;
   }
 
   setTarget(point) {
@@ -49,6 +75,8 @@ export class WelcomeScene {
   }
 
   update(dt) {
+    this.player.prevX = this.player.x;
+    this.player.prevY = this.player.y;
     this.compassAngle += dt * 0.08;
 
     for (const mote of this.motes) {
@@ -127,7 +155,7 @@ export class WelcomeScene {
     this._renderCompass(ctx, state.elapsed);
     this._renderMotes(ctx);
     this._renderStageBorder(ctx);
-    this._renderTrailAndPlayer(ctx, state.elapsed);
+    this._renderTrailAndPlayer(ctx, state.elapsed, state.alpha ?? 1);
     this._renderTitle(ctx, state);
 
     ctx.restore();
@@ -273,8 +301,10 @@ export class WelcomeScene {
     ctx.restore();
   }
 
-  _renderTrailAndPlayer(ctx, elapsed) {
+  _renderTrailAndPlayer(ctx, elapsed, alpha = 1) {
     ctx.save();
+    const drawX = lerp(this.player.prevX, this.player.x, clamp(alpha, 0, 1));
+    const drawY = lerp(this.player.prevY, this.player.y, clamp(alpha, 0, 1));
 
     if (this.player.target) {
       ctx.strokeStyle = 'rgba(94, 168, 167, 0.55)';
@@ -294,22 +324,22 @@ export class WelcomeScene {
     // Explorer beacon glow.
     const haloRadius = 26 + Math.sin(elapsed * 4) * 3;
     const halo = ctx.createRadialGradient(
-      this.player.x,
-      this.player.y,
+      drawX,
+      drawY,
       4,
-      this.player.x,
-      this.player.y,
+      drawX,
+      drawY,
       haloRadius
     );
     halo.addColorStop(0, 'rgba(217, 181, 108, 0.55)');
     halo.addColorStop(1, 'rgba(217, 181, 108, 0)');
     ctx.fillStyle = halo;
     ctx.beginPath();
-    ctx.arc(this.player.x, this.player.y, haloRadius, 0, Math.PI * 2);
+    ctx.arc(drawX, drawY, haloRadius, 0, Math.PI * 2);
     ctx.fill();
 
     // Diamond marker.
-    ctx.translate(this.player.x, this.player.y);
+    ctx.translate(drawX, drawY);
     ctx.fillStyle = CONFIG.palette.gold;
     ctx.strokeStyle = CONFIG.palette.parchment;
     ctx.lineWidth = 2;
@@ -341,7 +371,7 @@ export class WelcomeScene {
     ctx.font = '500 20px system-ui, -apple-system, "Segoe UI", sans-serif';
     ctx.fillText(CONFIG.subtitle, cx, cy + 54);
 
-    if (state.paused) {
+    if (state.paused || state.gameState === 'paused') {
       ctx.fillStyle = 'rgba(15, 19, 27, 0.78)';
       ctx.strokeStyle = CONFIG.palette.gold;
       ctx.lineWidth = 1.5;

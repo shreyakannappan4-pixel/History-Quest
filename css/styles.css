@@ -440,6 +440,11 @@ kbd {
   justify-content: flex-end;
 }
 
+.modal-actions {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
 /* ── In-Game HUD ───────────────────────────────────────────────────── */
 .hud {
   position: absolute;

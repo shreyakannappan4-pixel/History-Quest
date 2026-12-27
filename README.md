@@ -17,9 +17,11 @@ History-Quest/
 │   ├── config.js              # Centralized dimensions, loop timings, and color palette
 │   ├── core/
 │   │   ├── audio.js           # Procedural Web Audio API sound effects & ambient drone
-│   │   ├── canvas.js          # DPR-aware responsive canvas sizing & coordinate conversion
-│   │   ├── engine.js          # Fixed-timestep loop with pause/resume and delta clamping
-│   │   └── input.js           # Keyboard and pointer/touch input tracking
+│   │   ├── canvas.js          # DPR-aware responsive canvas, dynamic DPR watch & transforms
+│   │   ├── engine.js          # Fixed-timestep loop with alpha, visibility & error boundary
+│   │   ├── input.js           # Buffered actions, edge triggers & multi-touch-safe pointer
+│   │   ├── sceneManager.js    # Scene lifecycle registry & iris/fade/parchment transitions
+│   │   └── stateMachine.js    # Validated game state machine (loading/title/playing/paused/gameover)
 │   ├── scenes/
 │   │   ├── titleScene.js      # Animated historical twilight backdrop & rotating astrolabe
 │   │   └── welcomeScene.js    # Interactive playable explorer canvas scene

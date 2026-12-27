@@ -76,6 +76,19 @@ export class TitleScene {
     this.motionScale = this.reducedMotion ? 0.18 : 1;
   }
 
+  onEnter() {
+    this.parallaxX = 0;
+    this.parallaxY = 0;
+  }
+
+  onExit() {
+    this.shootingStar.active = false;
+  }
+
+  onResize(view) {
+    this.viewport = view;
+  }
+
   update(dt) {
     const scaledDt = dt * this.motionScale;
     this.time += scaledDt;
