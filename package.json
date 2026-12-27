@@ -1,0 +1,12 @@
+{
+  "name": "history-quest",
+  "version": "0.1.0",
+  "description": "Clean HTML5 Canvas and JavaScript starter project for History Quest.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "check": "node --check src/main.js src/config.js src/core/canvas.js src/core/engine.js src/core/input.js src/scenes/welcomeScene.js src/utils/math.js scripts/serve.mjs"
+  }
+}

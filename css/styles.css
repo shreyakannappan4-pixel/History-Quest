@@ -1,0 +1,119 @@
+:root {
+  --bg-deep: #0f131b;
+  --bg-panel: rgba(15, 19, 27, 0.72);
+  --border-gold: rgba(217, 181, 108, 0.35);
+  --text-parchment: #f0e6d2;
+  --text-muted: rgba(240, 230, 210, 0.72);
+  --accent-gold: #d9b56c;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--bg-deep);
+  color: var(--text-parchment);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.game-shell {
+  position: relative;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+#game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: none;
+  outline: none;
+}
+
+#game-canvas:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent-gold);
+}
+
+.hud {
+  position: absolute;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: max(16px, env(safe-area-inset-left));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.hud-button {
+  pointer-events: auto;
+  padding: 8px 16px;
+  border: 1px solid var(--border-gold);
+  border-radius: 999px;
+  background: var(--bg-panel);
+  color: var(--text-parchment);
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.hud-button:hover {
+  border-color: var(--accent-gold);
+  background: rgba(29, 36, 49, 0.88);
+}
+
+.hud-button:focus-visible {
+  outline: 2px solid var(--accent-gold);
+  outline-offset: 2px;
+}
+
+.hud-hint {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(15, 19, 27, 0.56);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  letter-spacing: 0.02em;
+}
+
+.noscript-banner {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--bg-deep);
+  color: var(--text-parchment);
+  text-align: center;
+  font-size: 1rem;
+}
+
+@media (max-width: 600px) {
+  .hud-hint {
+    font-size: 0.72rem;
+  }
+
+  .hud-button {
+    padding: 7px 14px;
+    font-size: 0.8rem;
+  }
+}

@@ -1,0 +1,22 @@
+export const CONFIG = Object.freeze({
+  title: 'HISTORY QUEST',
+  subtitle: 'HTML5 Canvas Project Ready',
+  virtualWidth: 1280,
+  virtualHeight: 720,
+  maxDpr: 2,
+  fixedStepSeconds: 1 / 60,
+  maxDeltaSeconds: 0.05,
+  playerSpeed: 290,
+  moteCount: 36,
+  palette: Object.freeze({
+    inkDeep: '#0f131b',
+    ink: '#171e2b',
+    gridLine: 'rgba(217, 181, 108, 0.11)',
+    gridAccent: 'rgba(217, 181, 108, 0.22)',
+    parchment: '#f0e6d2',
+    parchmentMuted: 'rgba(240, 230, 210, 0.68)',
+    gold: '#d9b56c',
+    goldSoft: 'rgba(217, 181, 108, 0.32)',
+    teal: '#5ea8a7',
+  }),
+});

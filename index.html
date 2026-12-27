@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta
+      name="description"
+      content="History Quest — an HTML5 Canvas and JavaScript game project."
+    />
+    <title>History Quest</title>
+    <link rel="stylesheet" href="./css/styles.css" />
+  </head>
+  <body>
+    <main class="game-shell">
+      <canvas
+        id="game-canvas"
+        aria-label="History Quest interactive canvas"
+        tabindex="0"
+      ></canvas>
+
+      <div class="hud" aria-live="polite">
+        <button
+          id="pause-toggle"
+          class="hud-button"
+          type="button"
+          aria-pressed="false"
+        >
+          Pause
+        </button>
+        <span class="hud-hint">WASD / Arrows / Click to move · P or Space to pause</span>
+      </div>
+
+      <noscript>
+        <div class="noscript-banner">
+          History Quest requires JavaScript enabled to render the HTML5 canvas.
+        </div>
+      </noscript>
+    </main>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
