@@ -2,11 +2,13 @@ import { CONFIG } from './config.js';
 import { AudioManager } from './core/audio.js';
 import { CanvasManager } from './core/canvas.js';
 import { GameEngine } from './core/engine.js';
+import { HudState } from './core/hudState.js';
 import { InputManager } from './core/input.js';
 import { SceneManager } from './core/sceneManager.js';
 import { GAME_STATES, GameStateMachine } from './core/stateMachine.js';
 import { TitleScene } from './scenes/titleScene.js';
 import { WelcomeScene } from './scenes/welcomeScene.js';
+import { HudController } from './ui/hudController.js';
 import { MenuController } from './ui/menuController.js';
 
 function bootstrap() {
@@ -16,6 +18,8 @@ function bootstrap() {
   }
 
   const stateMachine = new GameStateMachine(GAME_STATES.LOADING);
+  const hudState = new HudState();
+  const hudController = new HudController({ document, hudState });
   const audio = new AudioManager();
 
   let engine = null;
@@ -60,7 +64,16 @@ function bootstrap() {
   const titleScene = new TitleScene(input, {
     reducedMotion: Boolean(motionQuery?.matches),
   });
-  const playScene = new WelcomeScene(input);
+  const playScene = new WelcomeScene(input, {
+    hudState,
+    audio,
+    maxMistakes: 3,
+    onGameOver: (payload) => {
+      if (stateMachine.canTransition(GAME_STATES.GAMEOVER)) {
+        stateMachine.transition(GAME_STATES.GAMEOVER, payload);
+      }
+    },
+  });
 
   const sceneManager = new SceneManager({
     onTransitionStart: () => {
@@ -84,7 +97,6 @@ function bootstrap() {
     },
     onTransitionComplete: ({ to }) => {
       menu?.setTransitioning(false);
-      // Keep pointer parallax active on the title screen and full controls in play.
       input.setEnabled(to === 'play' || to === 'title');
       if (to === 'play') {
         canvas.focus({ preventScroll: true });
@@ -94,7 +106,6 @@ function bootstrap() {
 
   sceneManager.register('title', titleScene).register('play', playScene);
 
-  // Sync engine, input, and menu whenever the state machine changes.
   stateMachine.onChange(({ to, data }) => {
     menu?.syncGameState(to, data);
 
@@ -167,7 +178,6 @@ function bootstrap() {
     },
   });
 
-  // Boot directly into the Title scene once initialized.
   sceneManager.transitionTo('title', { duration: 0 });
   sceneManager.onResize(canvasManager.getLayout());
   stateMachine.transition(GAME_STATES.TITLE);
@@ -177,6 +187,8 @@ function bootstrap() {
     engine.destroy();
     sceneManager.dispose();
     stateMachine.dispose();
+    hudController.dispose();
+    hudState.dispose();
     menu.dispose();
     input.dispose();
     canvasManager.dispose();

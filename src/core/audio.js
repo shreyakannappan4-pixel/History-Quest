@@ -195,6 +195,22 @@ export class AudioManager {
     this._playTone(587.33, 0.78, { type: 'sine', volume: 0.11, delay: 0.16 });
   }
 
+  playSuccess() {
+    this._playTone(523.25, 0.18, { type: 'triangle', volume: 0.1, delay: 0 });
+    this._playTone(659.25, 0.28, { type: 'sine', volume: 0.1, delay: 0.07 });
+  }
+
+  playLevelUp() {
+    this._playTone(392.0, 0.24, { type: 'triangle', volume: 0.1, delay: 0 });
+    this._playTone(523.25, 0.26, { type: 'triangle', volume: 0.1, delay: 0.08 });
+    this._playTone(659.25, 0.34, { type: 'sine', volume: 0.11, delay: 0.16 });
+    this._playTone(783.99, 0.48, { type: 'sine', volume: 0.11, delay: 0.25 });
+  }
+
+  playMistake() {
+    this._playTone(196.0, 0.24, { type: 'sawtooth', volume: 0.06, endFreq: 130.81 });
+  }
+
   dispose() {
     for (const node of this._ambientNodes) {
       try {

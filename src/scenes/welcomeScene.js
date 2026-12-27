@@ -1,6 +1,56 @@
 import { CONFIG } from '../config.js';
 import { clamp, distance, lerp, wrap } from '../utils/math.js';
 
+export const ERAS = Object.freeze([
+  Object.freeze({
+    level: 1,
+    name: 'Antiquity',
+    landmarks: Object.freeze([
+      { name: 'Great Pyramid', x: 240, y: 240 },
+      { name: 'Hanging Gardens', x: 1030, y: 230 },
+      { name: 'Library of Alexandria', x: 270, y: 530 },
+      { name: 'Oracle of Delphi', x: 640, y: 195 },
+      { name: 'Stonehenge', x: 1015, y: 525 },
+    ]),
+    hazards: Object.freeze([
+      { x: 455, y: 390, radius: 34, driftX: 16, driftY: 0, speed: 0.9 },
+      { x: 830, y: 395, radius: 34, driftX: 0, driftY: 22, speed: 0.8 },
+    ]),
+  }),
+  Object.freeze({
+    level: 2,
+    name: 'Classical',
+    landmarks: Object.freeze([
+      { name: 'Parthenon', x: 210, y: 220 },
+      { name: 'Colosseum', x: 1070, y: 240 },
+      { name: 'Petra Treasury', x: 640, y: 550 },
+      { name: 'Great Wall Gate', x: 250, y: 515 },
+      { name: 'Angkor Shrine', x: 1045, y: 510 },
+    ]),
+    hazards: Object.freeze([
+      { x: 440, y: 300, radius: 38, driftX: 28, driftY: 16, speed: 1.1 },
+      { x: 840, y: 310, radius: 38, driftX: -26, driftY: 22, speed: 1.0 },
+      { x: 640, y: 375, radius: 32, driftX: 38, driftY: 0, speed: 1.25 },
+    ]),
+  }),
+  Object.freeze({
+    level: 3,
+    name: 'Medieval',
+    landmarks: Object.freeze([
+      { name: 'Hagia Sophia', x: 220, y: 210 },
+      { name: 'Alhambra', x: 1060, y: 215 },
+      { name: 'Chartres Spire', x: 640, y: 185 },
+      { name: 'Forbidden Court', x: 240, y: 540 },
+      { name: 'Timbuktu Archive', x: 1040, y: 535 },
+    ]),
+    hazards: Object.freeze([
+      { x: 425, y: 280, radius: 40, driftX: 34, driftY: 20, speed: 1.25 },
+      { x: 855, y: 280, radius: 40, driftX: -34, driftY: 20, speed: 1.3 },
+      { x: 640, y: 420, radius: 38, driftX: 48, driftY: 0, speed: 1.35 },
+    ]),
+  }),
+]);
+
 function createMotes(count, width, height) {
   const motes = [];
   for (let i = 0; i < count; i += 1) {
@@ -21,13 +71,20 @@ function createMotes(count, width, height) {
 }
 
 /**
- * Clean, responsive starter scene for History Quest.
+ * Interactive historical expedition scene wired to HudState.
+ * Collecting landmarks updates score, progress, level, and contextual instructions;
+ * entering storm hazards records mistakes and triggers game over at the limit.
  */
 export class WelcomeScene {
-  constructor(input) {
+  constructor(input, options = {}) {
     this.input = input;
+    this.hudState = options.hudState ?? null;
+    this.audio = options.audio ?? null;
+    this.onGameOver = options.onGameOver ?? null;
+
     this.worldWidth = CONFIG.virtualWidth;
     this.worldHeight = CONFIG.virtualHeight;
+    this.maxMistakes = options.maxMistakes ?? 3;
 
     this.player = {
       x: this.worldWidth * 0.5,
@@ -36,12 +93,56 @@ export class WelcomeScene {
       prevY: this.worldHeight * 0.66,
       radius: 14,
       target: null,
+      invulnTimer: 0,
     };
 
+    this.eraIndex = 0;
+    this.landmarks = [];
+    this.hazards = [];
     this.trail = [];
+    this.ripples = [];
     this.motes = createMotes(CONFIG.moteCount, this.worldWidth, this.worldHeight);
     this.compassAngle = 0;
     this.viewport = null;
+    this._pausedInstructionBackup = null;
+    this._phaseTime = 0;
+
+    this._loadEra(0, false);
+  }
+
+  _loadEra(index, announce = true) {
+    this.eraIndex = index;
+    const era = ERAS[index];
+    this.landmarks = era.landmarks.map((lm) => ({
+      name: lm.name,
+      x: lm.x,
+      y: lm.y,
+      radius: 20,
+      collected: false,
+      pulseOffset: (lm.x + lm.y) * 0.01,
+    }));
+    this.hazards = era.hazards.map((hz, i) => ({
+      baseX: hz.x,
+      baseY: hz.y,
+      x: hz.x,
+      y: hz.y,
+      radius: hz.radius,
+      driftX: hz.driftX,
+      driftY: hz.driftY,
+      speed: hz.speed,
+      phase: i * 1.9,
+    }));
+
+    if (this.hudState) {
+      this.hudState.setLevel(era.level, era.name);
+      this.hudState.setProgress(0, this.landmarks.length);
+      if (announce) {
+        this.hudState.setInstruction(
+          `Era ${era.level}: ${era.name} — chart all ${this.landmarks.length} landmarks`,
+          'hint'
+        );
+      }
+    }
   }
 
   onEnter() {
@@ -56,6 +157,27 @@ export class WelcomeScene {
     this.viewport = view;
   }
 
+  onPause() {
+    if (!this.hudState) return;
+    this._pausedInstructionBackup = {
+      text: this.hudState.instruction,
+      tone: this.hudState.instructionTone,
+    };
+    this.hudState.setInstruction(
+      'Expedition paused · Press P or Space to resume',
+      'hint'
+    );
+  }
+
+  onResume() {
+    if (!this.hudState || !this._pausedInstructionBackup) return;
+    this.hudState.setInstruction(
+      this._pausedInstructionBackup.text,
+      this._pausedInstructionBackup.tone
+    );
+    this._pausedInstructionBackup = null;
+  }
+
   reset() {
     const startX = this.worldWidth * 0.5;
     const startY = this.worldHeight * 0.66;
@@ -64,7 +186,29 @@ export class WelcomeScene {
     this.player.prevX = startX;
     this.player.prevY = startY;
     this.player.target = null;
+    this.player.invulnTimer = 0.8;
     this.trail.length = 0;
+    this.ripples.length = 0;
+    this._phaseTime = 0;
+    this._pausedInstructionBackup = null;
+
+    if (this.hudState) {
+      const firstEra = ERAS[0];
+      this.hudState.reset({
+        level: firstEra.level,
+        eraName: firstEra.name,
+        score: 0,
+        elapsedSeconds: 0,
+        progressCurrent: 0,
+        progressTotal: firstEra.landmarks.length,
+        mistakes: 0,
+        maxMistakes: this.maxMistakes,
+        instruction: `Move with WASD, Arrows, or click to chart ${firstEra.name} landmarks`,
+        instructionTone: 'default',
+      });
+    }
+
+    this._loadEra(0, false);
   }
 
   setTarget(point) {
@@ -74,14 +218,110 @@ export class WelcomeScene {
     };
   }
 
+  _spawnRipple(x, y, color) {
+    this.ripples.push({ x, y, radius: 14, alpha: 0.9, color });
+  }
+
+  _handleLandmarkCollected(landmark) {
+    landmark.collected = true;
+    this._spawnRipple(landmark.x, landmark.y, 'rgba(247, 222, 157, 1)');
+
+    const remaining = this.landmarks.filter((lm) => !lm.collected).length;
+    const charted = this.landmarks.length - remaining;
+
+    if (this.hudState) {
+      this.hudState.addScore(100);
+      this.hudState.setProgress(charted, this.landmarks.length);
+    }
+
+    if (remaining === 0) {
+      // Era bonus!
+      this.hudState?.addScore(250);
+      if (this.eraIndex + 1 < ERAS.length) {
+        this.audio?.playLevelUp();
+        this._loadEra(this.eraIndex + 1, true);
+      } else {
+        this.audio?.playLevelUp();
+        const snap = this.hudState?.getSnapshot();
+        this.hudState?.setInstruction(
+          'All historical eras charted! Expedition complete.',
+          'success'
+        );
+        if (typeof this.onGameOver === 'function') {
+          this.onGameOver({
+            victory: true,
+            summary: snap
+              ? `Expedition Complete! Reached ${snap.eraName} (LVL ${snap.level}) · Score ${snap.score.toLocaleString()} · Time ${snap.formattedTimer} · Mistakes ${snap.mistakes}/${snap.maxMistakes}.`
+              : 'Expedition complete!',
+          });
+        }
+      }
+    } else {
+      this.audio?.playSuccess();
+      this.hudState?.setInstruction(
+        `Charted: ${landmark.name} · ${remaining} ${remaining === 1 ? 'landmark' : 'landmarks'} remaining`,
+        'success'
+      );
+    }
+  }
+
+  _handleHazardHit(hazard) {
+    this.player.invulnTimer = 1.5;
+    this._spawnRipple(this.player.x, this.player.y, 'rgba(232, 108, 92, 1)');
+    this.audio?.playMistake();
+
+    if (!this.hudState) return;
+    this.hudState.recordMistake(1);
+    const snap = this.hudState.getSnapshot();
+    const left = snap.maxMistakes - snap.mistakes;
+
+    // Gentle push away from hazard center.
+    const dx = this.player.x - hazard.x;
+    const dy = this.player.y - hazard.y;
+    const len = Math.hypot(dx, dy) || 1;
+    this.player.x = clamp(this.player.x + (dx / len) * 28, 48, this.worldWidth - 48);
+    this.player.y = clamp(this.player.y + (dy / len) * 28, 48, this.worldHeight - 48);
+    this.player.target = null;
+
+    if (left <= 0) {
+      this.hudState.setInstruction(
+        'Too many hazards encountered — expedition ended.',
+        'warning'
+      );
+      if (typeof this.onGameOver === 'function') {
+        this.onGameOver({
+          victory: false,
+          summary: `Reached ${snap.eraName} (LVL ${snap.level}) · Score ${snap.score.toLocaleString()} · Time ${snap.formattedTimer} · Progress ${snap.progressCurrent}/${snap.progressTotal} · Mistakes ${snap.mistakes}/${snap.maxMistakes}.`,
+        });
+      }
+    } else {
+      this.hudState.setInstruction(
+        `Caution! Avoid storm rifts · ${left} ${left === 1 ? 'mistake' : 'mistakes'} left`,
+        'warning'
+      );
+    }
+  }
+
   update(dt) {
     this.player.prevX = this.player.x;
     this.player.prevY = this.player.y;
     this.compassAngle += dt * 0.08;
+    this._phaseTime += dt;
+
+    if (this.player.invulnTimer > 0) {
+      this.player.invulnTimer = Math.max(0, this.player.invulnTimer - dt);
+    }
+
+    this.hudState?.tick(dt);
 
     for (const mote of this.motes) {
       mote.x = wrap(mote.x + mote.speedX * dt, 0, this.worldWidth);
       mote.y = wrap(mote.y + mote.speedY * dt, 0, this.worldHeight);
+    }
+
+    for (const hz of this.hazards) {
+      hz.x = hz.baseX + Math.sin(this._phaseTime * hz.speed + hz.phase) * hz.driftX;
+      hz.y = hz.baseY + Math.cos(this._phaseTime * hz.speed + hz.phase) * hz.driftY;
     }
 
     const move = this.input.getMovementVector();
@@ -112,6 +352,31 @@ export class WelcomeScene {
     this.player.x = clamp(this.player.x, 48, this.worldWidth - 48);
     this.player.y = clamp(this.player.y, 48, this.worldHeight - 48);
 
+    // Check landmark collection.
+    for (const landmark of this.landmarks) {
+      if (landmark.collected) continue;
+      if (
+        distance(this.player.x, this.player.y, landmark.x, landmark.y) <=
+        this.player.radius + landmark.radius
+      ) {
+        this._handleLandmarkCollected(landmark);
+        break;
+      }
+    }
+
+    // Check hazard collisions.
+    if (this.player.invulnTimer <= 0) {
+      for (const hz of this.hazards) {
+        if (
+          distance(this.player.x, this.player.y, hz.x, hz.y) <=
+          this.player.radius + hz.radius - 6
+        ) {
+          this._handleHazardHit(hz);
+          break;
+        }
+      }
+    }
+
     const last = this.trail[this.trail.length - 1];
     if (!last || distance(last.x, last.y, this.player.x, this.player.y) > 4) {
       this.trail.push({ x: this.player.x, y: this.player.y, life: 1 });
@@ -126,12 +391,19 @@ export class WelcomeScene {
         this.trail.splice(i, 1);
       }
     }
+
+    for (let i = this.ripples.length - 1; i >= 0; i -= 1) {
+      this.ripples[i].radius += dt * 110;
+      this.ripples[i].alpha -= dt * 1.8;
+      if (this.ripples[i].alpha <= 0) {
+        this.ripples.splice(i, 1);
+      }
+    }
   }
 
   render(ctx, view, state) {
     const { palette } = CONFIG;
 
-    // 1. Full-viewport background fill (no black letterbox bars).
     const bgGradient = ctx.createRadialGradient(
       view.cssWidth * 0.5,
       view.cssHeight * 0.44,
@@ -140,13 +412,12 @@ export class WelcomeScene {
       view.cssHeight * 0.5,
       Math.max(view.cssWidth, view.cssHeight) * 0.78
     );
-    bgGradient.addColorStop(0, '#222b3d');
+    bgGradient.addColorStop(0, '#202d42');
     bgGradient.addColorStop(0.55, palette.ink);
     bgGradient.addColorStop(1, palette.inkDeep);
     ctx.fillStyle = bgGradient;
     ctx.fillRect(0, 0, view.cssWidth, view.cssHeight);
 
-    // 2. Enter responsive virtual-stage coordinates.
     ctx.save();
     ctx.translate(view.offsetX, view.offsetY);
     ctx.scale(view.scale, view.scale);
@@ -155,13 +426,13 @@ export class WelcomeScene {
     this._renderCompass(ctx, state.elapsed);
     this._renderMotes(ctx);
     this._renderStageBorder(ctx);
+    this._renderHazards(ctx, state.elapsed);
+    this._renderLandmarks(ctx, state.elapsed);
+    this._renderRipples(ctx);
     this._renderTrailAndPlayer(ctx, state.elapsed, state.alpha ?? 1);
-    this._renderTitle(ctx, state);
+    this._renderEraWatermark(ctx, state);
 
     ctx.restore();
-
-    // 3. Crisp corner telemetry badge in CSS pixels.
-    this._renderStatusBadge(ctx, view, state);
   }
 
   _renderGrid(ctx) {
@@ -182,7 +453,6 @@ export class WelcomeScene {
     }
     ctx.stroke();
 
-    // Center crosshair axes.
     ctx.strokeStyle = palette.gridAccent;
     ctx.beginPath();
     ctx.moveTo(this.worldWidth * 0.5, 0);
@@ -202,21 +472,19 @@ export class WelcomeScene {
     ctx.translate(cx, cy);
     ctx.scale(pulse, pulse);
 
-    // Outer rings.
-    ctx.strokeStyle = 'rgba(217, 181, 108, 0.22)';
+    ctx.strokeStyle = 'rgba(217, 181, 108, 0.16)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.arc(0, 0, 210, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(217, 181, 108, 0.14)';
+    ctx.strokeStyle = 'rgba(217, 181, 108, 0.1)';
     ctx.setLineDash([6, 10]);
     ctx.beginPath();
     ctx.arc(0, 0, 248, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Rotating 8-point compass rose.
     ctx.save();
     ctx.rotate(this.compassAngle);
     for (let i = 0; i < 8; i += 1) {
@@ -232,24 +500,12 @@ export class WelcomeScene {
       ctx.lineTo(0, -halfWidth);
       ctx.closePath();
       ctx.fillStyle = isMajor
-        ? 'rgba(217, 181, 108, 0.16)'
-        : 'rgba(94, 168, 167, 0.12)';
+        ? 'rgba(217, 181, 108, 0.11)'
+        : 'rgba(94, 168, 167, 0.09)';
       ctx.fill();
-
-      ctx.beginPath();
-      ctx.moveTo(0, -length);
-      ctx.lineTo(-halfWidth, 0);
-      ctx.lineTo(0, -halfWidth);
-      ctx.closePath();
-      ctx.strokeStyle = isMajor
-        ? 'rgba(217, 181, 108, 0.28)'
-        : 'rgba(217, 181, 108, 0.16)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
       ctx.restore();
     }
     ctx.restore();
-
     ctx.restore();
   }
 
@@ -273,31 +529,131 @@ export class WelcomeScene {
     const y2 = this.worldHeight - pad;
 
     ctx.save();
-    ctx.strokeStyle = 'rgba(217, 181, 108, 0.24)';
+    ctx.strokeStyle = 'rgba(217, 181, 108, 0.2)';
     ctx.lineWidth = 1.5;
     ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
 
-    // Subtle cartographic corner brackets.
     ctx.strokeStyle = CONFIG.palette.gold;
     ctx.lineWidth = 2.5;
     ctx.beginPath();
-    // Top-left
     ctx.moveTo(x1, y1 + corner);
     ctx.lineTo(x1, y1);
     ctx.lineTo(x1 + corner, y1);
-    // Top-right
     ctx.moveTo(x2 - corner, y1);
     ctx.lineTo(x2, y1);
     ctx.lineTo(x2, y1 + corner);
-    // Bottom-right
     ctx.moveTo(x2, y2 - corner);
     ctx.lineTo(x2, y2);
     ctx.lineTo(x2 - corner, y2);
-    // Bottom-left
     ctx.moveTo(x1 + corner, y2);
     ctx.lineTo(x1, y2);
     ctx.lineTo(x1, y2 - corner);
     ctx.stroke();
+    ctx.restore();
+  }
+
+  _renderHazards(ctx, elapsed) {
+    ctx.save();
+    for (const hz of this.hazards) {
+      const pulse = 0.88 + 0.12 * Math.sin(elapsed * 3.5 + hz.phase);
+      const grad = ctx.createRadialGradient(hz.x, hz.y, 4, hz.x, hz.y, hz.radius * 1.25);
+      grad.addColorStop(0, 'rgba(217, 90, 78, 0.42)');
+      grad.addColorStop(0.6, 'rgba(150, 44, 48, 0.18)');
+      grad.addColorStop(1, 'rgba(150, 44, 48, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(hz.x, hz.y, hz.radius * 1.25, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(240, 138, 126, 0.6)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.arc(hz.x, hz.y, hz.radius * pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Subtle warning X inside hazard.
+      ctx.strokeStyle = 'rgba(245, 165, 152, 0.72)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(hz.x - 7, hz.y - 7);
+      ctx.lineTo(hz.x + 7, hz.y + 7);
+      ctx.moveTo(hz.x + 7, hz.y - 7);
+      ctx.lineTo(hz.x - 7, hz.y + 7);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  _renderLandmarks(ctx, elapsed) {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+
+    for (const lm of this.landmarks) {
+      if (lm.collected) {
+        ctx.fillStyle = 'rgba(94, 168, 167, 0.25)';
+        ctx.strokeStyle = 'rgba(94, 168, 167, 0.6)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(lm.x, lm.y, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(126, 224, 190, 0.62)';
+        ctx.font = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';
+        ctx.fillText(lm.name, lm.x, lm.y + 15);
+        continue;
+      }
+
+      const pulse = 1 + 0.14 * Math.sin(elapsed * 3 + lm.pulseOffset);
+      const glow = ctx.createRadialGradient(lm.x, lm.y, 4, lm.x, lm.y, 34 * pulse);
+      glow.addColorStop(0, 'rgba(247, 222, 157, 0.52)');
+      glow.addColorStop(1, 'rgba(223, 183, 104, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(lm.x, lm.y, 34 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Golden waypoint beacon ring & star.
+      ctx.strokeStyle = CONFIG.palette.goldBright;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(lm.x, lm.y, 14 * pulse, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = CONFIG.palette.goldBright;
+      ctx.beginPath();
+      ctx.moveTo(lm.x, lm.y - 9);
+      ctx.lineTo(lm.x + 3, lm.y - 3);
+      ctx.lineTo(lm.x + 9, lm.y);
+      ctx.lineTo(lm.x + 3, lm.y + 3);
+      ctx.lineTo(lm.x, lm.y + 9);
+      ctx.lineTo(lm.x - 3, lm.y + 3);
+      ctx.lineTo(lm.x - 9, lm.y);
+      ctx.lineTo(lm.x - 3, lm.y - 3);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(244, 234, 213, 0.88)';
+      ctx.font = '600 13px system-ui, -apple-system, "Segoe UI", sans-serif';
+      ctx.fillText(lm.name, lm.x, lm.y + 22);
+    }
+
+    ctx.restore();
+  }
+
+  _renderRipples(ctx) {
+    ctx.save();
+    for (const r of this.ripples) {
+      ctx.globalAlpha = clamp(r.alpha, 0, 1);
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -307,7 +663,7 @@ export class WelcomeScene {
     const drawY = lerp(this.player.prevY, this.player.y, clamp(alpha, 0, 1));
 
     if (this.player.target) {
-      ctx.strokeStyle = 'rgba(94, 168, 167, 0.55)';
+      ctx.strokeStyle = 'rgba(94, 168, 167, 0.58)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.arc(this.player.target.x, this.player.target.y, 12, 0, Math.PI * 2);
@@ -321,26 +677,18 @@ export class WelcomeScene {
       ctx.fill();
     }
 
-    // Explorer beacon glow.
+    const blink = this.player.invulnTimer > 0 && Math.floor(elapsed * 14) % 2 === 0;
     const haloRadius = 26 + Math.sin(elapsed * 4) * 3;
-    const halo = ctx.createRadialGradient(
-      drawX,
-      drawY,
-      4,
-      drawX,
-      drawY,
-      haloRadius
-    );
-    halo.addColorStop(0, 'rgba(217, 181, 108, 0.55)');
+    const halo = ctx.createRadialGradient(drawX, drawY, 4, drawX, drawY, haloRadius);
+    halo.addColorStop(0, blink ? 'rgba(240, 138, 126, 0.55)' : 'rgba(217, 181, 108, 0.55)');
     halo.addColorStop(1, 'rgba(217, 181, 108, 0)');
     ctx.fillStyle = halo;
     ctx.beginPath();
     ctx.arc(drawX, drawY, haloRadius, 0, Math.PI * 2);
     ctx.fill();
 
-    // Diamond marker.
     ctx.translate(drawX, drawY);
-    ctx.fillStyle = CONFIG.palette.gold;
+    ctx.fillStyle = blink ? '#f08a7e' : CONFIG.palette.gold;
     ctx.strokeStyle = CONFIG.palette.parchment;
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -351,51 +699,36 @@ export class WelcomeScene {
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-
     ctx.restore();
   }
 
-  _renderTitle(ctx, state) {
+  _renderEraWatermark(ctx, state) {
+    const era = ERAS[this.eraIndex];
     const cx = this.worldWidth * 0.5;
-    const cy = this.worldHeight * 0.42;
+    const cy = this.worldHeight * 0.44;
 
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    ctx.fillStyle = CONFIG.palette.parchment;
-    ctx.font = '700 64px Georgia, "Times New Roman", serif';
-    ctx.fillText(CONFIG.title, cx, cy);
-
-    ctx.fillStyle = CONFIG.palette.gold;
-    ctx.font = '500 20px system-ui, -apple-system, "Segoe UI", sans-serif';
-    ctx.fillText(CONFIG.subtitle, cx, cy + 54);
+    ctx.fillStyle = 'rgba(244, 234, 213, 0.14)';
+    ctx.font = '700 44px Georgia, "Times New Roman", serif';
+    ctx.fillText(era.name.toUpperCase(), cx, cy);
 
     if (state.paused || state.gameState === 'paused') {
-      ctx.fillStyle = 'rgba(15, 19, 27, 0.78)';
+      ctx.fillStyle = 'rgba(12, 19, 32, 0.86)';
       ctx.strokeStyle = CONFIG.palette.gold;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.roundRect(cx - 88, cy + 92, 176, 40, 20);
+      ctx.roundRect(cx - 94, cy + 40, 188, 42, 21);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = CONFIG.palette.parchment;
-      ctx.font = '600 15px system-ui, -apple-system, "Segoe UI", sans-serif';
-      ctx.fillText('PAUSED', cx, cy + 112);
+      ctx.font = '700 15px system-ui, -apple-system, "Segoe UI", sans-serif';
+      ctx.fillText('PAUSED', cx, cy + 61);
     }
 
-    ctx.restore();
-  }
-
-  _renderStatusBadge(ctx, view, state) {
-    const text = `${view.cssWidth}×${view.cssHeight} · DPR ${view.dpr.toFixed(1)} · ${state.fps} FPS`;
-    ctx.save();
-    ctx.font = '500 12px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'top';
-    ctx.fillStyle = 'rgba(240, 230, 210, 0.62)';
-    ctx.fillText(text, view.cssWidth - 18, 16);
     ctx.restore();
   }
 }

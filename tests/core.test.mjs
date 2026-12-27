@@ -15,6 +15,8 @@ import { SceneManager } from '../src/core/sceneManager.js';
 import { GAME_STATES, GameStateMachine } from '../src/core/stateMachine.js';
 import { TitleScene } from '../src/scenes/titleScene.js';
 import { WelcomeScene } from '../src/scenes/welcomeScene.js';
+import { HudState, formatTimer } from '../src/core/hudState.js';
+import { HudController } from '../src/ui/hudController.js';
 
 function createMockCanvasContext() {
   const calls = [];
@@ -569,9 +571,202 @@ test('TitleScene and WelcomeScene implement lifecycle hooks and render smoothly 
   const view = computeViewportLayout(1280, 720, 1280, 720, 2, 2);
   playScene.onResize(view);
   playScene.render(ctx, view, { elapsed: 1, fps: 60, alpha: 0.5, paused: false, gameState: 'playing' });
-  assert.ok(calls.some(([name, args]) => name === 'fillText' && args[0] === 'HISTORY QUEST'));
+  assert.ok(calls.some(([name, args]) => name === 'fillText' && args[0] === 'ANTIQUITY'));
 
   playScene.reset();
   assert.equal(playScene.player.x, 640);
   playScene.onExit();
+});
+
+test('HudState formats timers, dirty-checks emissions, and tracks all metrics accurately', () => {
+  assert.equal(formatTimer(0), '00:00');
+  assert.equal(formatTimer(59.9), '00:59');
+  assert.equal(formatTimer(65), '01:05');
+  assert.equal(formatTimer(3661), '1:01:01');
+  assert.equal(formatTimer(-5), '00:00');
+
+  const hud = new HudState({ level: 1, eraName: 'Antiquity', progressTotal: 5, maxMistakes: 3 });
+  let emitCount = 0;
+  hud.onChange(() => {
+    emitCount += 1;
+  });
+  assert.equal(emitCount, 1);
+
+  // Fractional ticks inside same displayed second should not spam listeners.
+  hud.tick(0.2);
+  hud.tick(0.2);
+  assert.equal(emitCount, 1);
+  hud.tick(0.7); // crosses 1.0s
+  assert.equal(emitCount, 2);
+  assert.equal(hud.getSnapshot().formattedTimer, '00:01');
+
+  hud.addScore(100);
+  assert.equal(hud.getSnapshot().score, 100);
+  assert.equal(hud.getSnapshot().lastScoreDelta, 100);
+
+  hud.incrementProgress(2);
+  assert.equal(hud.getSnapshot().progressCurrent, 2);
+  assert.equal(hud.getSnapshot().progressPercent, 40);
+
+  hud.setProgress(99, 5);
+  assert.equal(hud.getSnapshot().progressCurrent, 5);
+  assert.equal(hud.getSnapshot().progressPercent, 100);
+
+  assert.equal(hud.recordMistake(), true);
+  assert.equal(hud.getSnapshot().mistakes, 1);
+  assert.equal(hud.getSnapshot().mistakeWarning, false);
+  hud.recordMistake();
+  assert.equal(hud.getSnapshot().mistakeWarning, true);
+  hud.recordMistake();
+  assert.equal(hud.recordMistake(), false); // clamped at max
+
+  hud.setInstruction('Caution!', 'warning');
+  assert.equal(hud.getSnapshot().instruction, 'Caution!');
+  assert.equal(hud.getSnapshot().instructionTone, 'warning');
+
+  // Countdown warning test.
+  hud.reset({ timeLimitSeconds: 20 });
+  hud.tick(6);
+  assert.equal(hud.getSnapshot().timeWarning, true);
+  assert.equal(hud.getSnapshot().formattedTimer, '00:14');
+
+  hud.dispose();
+});
+
+test('HudController updates DOM, ARIA attributes, mistake pips, and feedback classes', () => {
+  function makeMockEl(tag = 'div') {
+    const attrs = new Map();
+    const classes = new Set();
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      textContent: '',
+      dataset: {},
+      style: {},
+      children: [],
+      offsetWidth: 100,
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        contains: (c) => classes.has(c),
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k),
+      appendChild: (child) => el.children.push(child),
+    };
+    Object.defineProperty(el, 'innerHTML', {
+      get: () => '',
+      set: () => {
+        el.children = [];
+      },
+    });
+    return el;
+  }
+
+  const els = {
+    'hud-level': makeMockEl('span'),
+    'hud-era': makeMockEl('span'),
+    'hud-score-card': makeMockEl('div'),
+    'hud-score': makeMockEl('span'),
+    'hud-score-delta': makeMockEl('span'),
+    'hud-timer-card': makeMockEl('div'),
+    'hud-timer': makeMockEl('span'),
+    'hud-progress-track': makeMockEl('div'),
+    'hud-progress-fill': makeMockEl('div'),
+    'hud-progress-text': makeMockEl('span'),
+    'hud-mistakes-card': makeMockEl('div'),
+    'hud-mistakes': makeMockEl('span'),
+    'hud-mistake-pips': makeMockEl('div'),
+    'hud-instruction': makeMockEl('div'),
+    'hud-instruction-text': makeMockEl('span'),
+  };
+
+  const doc = {
+    getElementById: (id) => els[id] ?? null,
+    createElement: (tag) => makeMockEl(tag),
+  };
+
+  const hudState = new HudState({ level: 1, eraName: 'Antiquity', progressTotal: 5, maxMistakes: 3 });
+  const controller = new HudController({ document: doc, hudState });
+
+  assert.equal(els['hud-level'].textContent, 'LVL 1');
+  assert.equal(els['hud-era'].textContent, 'Antiquity');
+  assert.equal(els['hud-timer'].textContent, '00:00');
+  assert.equal(els['hud-mistake-pips'].children.length, 3);
+  assert.equal(els['hud-progress-track'].getAttribute('aria-valuenow'), '0');
+
+  hudState.addScore(100);
+  assert.equal(els['hud-score'].textContent, '100');
+  assert.equal(els['hud-score-delta'].textContent, '+100');
+  assert.equal(els['hud-score-card'].classList.contains('is-pop'), true);
+
+  hudState.setProgress(3, 5);
+  assert.equal(els['hud-progress-fill'].style.width, '60%');
+  assert.equal(els['hud-progress-text'].textContent, '3 / 5');
+  assert.equal(els['hud-progress-track'].getAttribute('aria-valuenow'), '3');
+
+  hudState.recordMistake(2);
+  assert.equal(els['hud-mistakes'].textContent, '2/3');
+  assert.equal(els['hud-mistake-pips'].children[0].classList.contains('is-used'), true);
+  assert.equal(els['hud-mistake-pips'].children[1].classList.contains('is-used'), true);
+  assert.equal(els['hud-mistake-pips'].children[2].classList.contains('is-used'), false);
+  assert.equal(els['hud-mistakes-card'].classList.contains('is-warning'), true);
+  assert.equal(els['hud-mistakes-card'].classList.contains('is-shake'), true);
+
+  hudState.setInstruction('Charted: Parthenon', 'success');
+  assert.equal(els['hud-instruction-text'].textContent, 'Charted: Parthenon');
+  assert.equal(els['hud-instruction'].dataset.tone, 'success');
+
+  controller.dispose();
+  hudState.dispose();
+});
+
+test('WelcomeScene dynamically updates HUD for landmarks, level-up, pause, mistakes, and game over', () => {
+  const hudState = new HudState();
+  let gameOverPayload = null;
+  const input = { getMovementVector: () => ({ x: 0, y: 0 }) };
+  const scene = new WelcomeScene(input, {
+    hudState,
+    maxMistakes: 3,
+    onGameOver: (payload) => {
+      gameOverPayload = payload;
+    },
+  });
+
+  scene.onEnter();
+  assert.equal(hudState.getSnapshot().level, 1);
+  assert.equal(hudState.getSnapshot().progressTotal, 5);
+
+  // Move player onto all 5 Antiquity landmarks -> advances to Level 2 (Classical) + bonus.
+  for (let i = 0; i < 5; i += 1) {
+    const lm = scene.landmarks[i];
+    scene.player.x = lm.x;
+    scene.player.y = lm.y;
+    scene.update(1 / 60);
+  }
+  assert.equal(hudState.getSnapshot().level, 2);
+  assert.equal(hudState.getSnapshot().eraName, 'Classical');
+  assert.equal(hudState.getSnapshot().score, 750); // 5*100 + 250 bonus
+  assert.equal(hudState.getSnapshot().progressCurrent, 0);
+
+  // Pause and resume preserve contextual instruction.
+  const beforePause = hudState.getSnapshot().instruction;
+  scene.onPause();
+  assert.match(hudState.getSnapshot().instruction, /paused/i);
+  scene.onResume();
+  assert.equal(hudState.getSnapshot().instruction, beforePause);
+
+  // 3 hazard hits record mistakes and trigger game over.
+  for (let hit = 0; hit < 3; hit += 1) {
+    scene.player.invulnTimer = 0;
+    scene.player.x = scene.hazards[0].x;
+    scene.player.y = scene.hazards[0].y;
+    scene.update(1 / 60);
+  }
+  assert.equal(hudState.getSnapshot().mistakes, 3);
+  assert.ok(gameOverPayload);
+  assert.equal(gameOverPayload.victory, false);
+  assert.match(gameOverPayload.summary, /Classical/);
+
+  hudState.dispose();
 });
